@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Interview Board</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Lora:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="letterhead">
+    <div class="seal">AI</div>
+    <div class="letterhead-text">
+      <h1>Interview Board</h1>
+      <p>Confidential Mock Assessment Session</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="setup-card">
+      <label for="interviewType">Select panel type</label>
+      <select id="interviewType">
+        <option value="hr">HR</option>
+        <option value="technical">Technical</option>
+        <option value="upsc">UPSC</option>
+        <option value="ssb">SSB</option>
+      </select>
+      <button id="startBtn" onclick="startInterview()">Start Interview</button>
+      <p id="sessionStatus" class="session-status"></p>
+    </section>
+
+    <section class="transcript-wrapper">
+      <div id="transcript" class="transcript"></div>
+    </section>
+
+    <section class="controls">
+      <input type="text" id="userInput" placeholder="Type your answer..." />
+      <button onclick="sendMessage()">Send</button>
+      <button id="recordBtn" onclick="toggleRecording()">🎤 Record</button>
+      <button id="endBtn" class="end-btn" onclick="endInterview()">End Interview</button>
+    </section>
+
+    <section id="reportSection" class="report-card" style="display: none;">
+      <h2>Evaluation Report</h2>
+      <div class="report-grid">
+        <div class="report-field"><span class="field-label">Tone</span><p id="reportTone"></p></div>
+        <div class="report-field"><span class="field-label">Confidence</span><p id="reportConfidence"></p></div>
+        <div class="report-field"><span class="field-label">Knowledge</span><p id="reportKnowledge"></p></div>
+        <div class="report-field"><span class="field-label">Weak Points</span><p id="reportWeakPoints"></p></div>
+        <div class="report-field"><span class="field-label">Overall Rating</span><p id="reportRating"></p></div>
+      </div>
+      <div class="report-feedback">
+        <span class="field-label">Feedback</span>
+        <p id="reportFeedback"></p>
+      </div>
+    </section>
+  </main>
+
+  <audio id="aiVoice"></audio>
+
+  <script>
+    async function startInterview() {
+      const type = document.getElementById('interviewType').value;
+
+      const res = await fetch('http://127.0.0.1:8000/start_interview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: type })
+      });
+
+      const data = await res.json();
+      document.getElementById('transcript').innerHTML = '';
+      document.getElementById('reportSection').style.display = 'none';
+      document.getElementById('sessionStatus').innerText = data.message;
+    }
+
+    function addMessage(role, text) {
+      const transcript = document.getElementById('transcript');
+      const entry = document.createElement('div');
+      entry.className = role === 'user' ? 'entry candidate' : 'entry panel';
+      entry.innerHTML = `<span class="entry-label">${role === 'user' ? 'Candidate' : 'Panel'}</span><p>${text}</p>`;
+      transcript.appendChild(entry);
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const text = document.getElementById('userInput').value;
+      if (!text.trim()) return;
+
+      addMessage('user', text);
+      document.getElementById('userInput').value = '';
+
+      const res = await fetch('http://127.0.0.1:8000/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: text })
+      });
+
+      const data = await res.json();
+      addMessage('ai', data.reply);
+      document.getElementById('aiVoice').src = data.audio_url;
+      document.getElementById('aiVoice').play();
+    }
+
+    let mediaRecorder;
+    let audioChunks = [];
+
+    async function toggleRecording() {
+      const btn = document.getElementById('recordBtn');
+
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+
+        mediaRecorder.ondataavailable = function(event) {
+          audioChunks.push(event.data);
+        };
+
+        mediaRecorder.onstop = async function() {
+          const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+          const formData = new FormData();
+          formData.append('audio', audioBlob, 'recording.webm');
+
+          const res = await fetch('http://127.0.0.1:8000/transcribe', {
+            method: 'POST',
+            body: formData
+          });
+
+          const data = await res.json();
+          document.getElementById('userInput').value = data.text;
+          sendMessage();
+        };
+
+        mediaRecorder.start();
+        btn.innerText = '⏹ Stop';
+      } else {
+        mediaRecorder.stop();
+        btn.innerText = '🎤 Record';
+      }
+    }
+
+    async function endInterview() {
+      const res = await fetch('http://127.0.0.1:8000/end_interview', {
+        method: 'POST'
+      });
+      const data = await res.json();
+
+      let cleanText = data.report.replace(/```json|```/g, '').trim();
+
+      try {
+        const reportData = JSON.parse(cleanText);
+        document.getElementById('reportTone').innerText = reportData.tone;
+        document.getElementById('reportConfidence').innerText = reportData.confidence;
+        document.getElementById('reportKnowledge').innerText = reportData.knowledge;
+        document.getElementById('reportWeakPoints').innerText = reportData.weak_points;
+        document.getElementById('reportRating').innerText = reportData.overall_rating + " / 10";
+        document.getElementById('reportFeedback').innerText = reportData.feedback;
+      } catch (e) {
+        document.getElementById('reportFeedback').innerText = data.report;
+      }
+
+      document.getElementById('reportSection').style.display = 'block';
+    }
+
+    const aiVoice = document.getElementById('aiVoice');
+    aiVoice.onplay = function() {
+      document.getElementById('recordBtn').disabled = true;
+    };
+    aiVoice.onended = function() {
+      document.getElementById('recordBtn').disabled = false;
+    };
+  </script>
+</body>
+</html>
